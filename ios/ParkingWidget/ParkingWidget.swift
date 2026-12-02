@@ -6,14 +6,15 @@ private let appGroupId = "group.com.hagio.parkingSaver"
 
 struct ParkingEntry: TimelineEntry {
     let date: Date
-    let meta: String      // 차량 번호 · 저장 날짜/시간
+    let number: String    // 차량 번호 (길면 잘림)
+    let time: String      // 저장 날짜/시간 (항상 전부 표시)
     let location: String  // 층 · 구역
     let carId: String
 }
 
 struct ParkingProvider: TimelineProvider {
     func placeholder(in context: Context) -> ParkingEntry {
-        ParkingEntry(date: Date(), meta: "12가 3456 · 12.02 15:03", location: "B2 · A-15", carId: "")
+        ParkingEntry(date: Date(), number: "12가 3456", time: "12.02 15:03", location: "B2 · A-15", carId: "")
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ParkingEntry) -> Void) {
@@ -29,7 +30,8 @@ struct ParkingProvider: TimelineProvider {
         let d = UserDefaults(suiteName: appGroupId)
         return ParkingEntry(
             date: Date(),
-            meta: d?.string(forKey: "widget_meta") ?? "parkingSaver",
+            number: d?.string(forKey: "widget_number") ?? "parkingSaver",
+            time: d?.string(forKey: "widget_time") ?? "",
             location: d?.string(forKey: "widget_location") ?? "차량을 추가하세요",
             carId: d?.string(forKey: "car_id") ?? ""
         )
@@ -54,10 +56,19 @@ struct ParkingWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(entry.meta)
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 0) {
+                Text(entry.number)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if !entry.time.isEmpty {
+                    Text(" · \(entry.time)")
+                        .lineLimit(1)
+                        .fixedSize()          // 날짜·시간은 절대 잘리지 않음
+                        .layoutPriority(1)
+                }
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
             Text(entry.location)
                 .font(.system(size: family == .accessoryRectangular ? 20 : 26, weight: .bold))
                 .lineLimit(2)
