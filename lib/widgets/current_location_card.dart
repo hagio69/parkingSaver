@@ -8,10 +8,10 @@ import '../services/location_service.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 
-/// 홈 화면의 '현재 위치' 카드: GPS 좌표 · 고도 · 기압
-/// - 화면이 열리면 바로 측정
-/// - 새로고침 버튼으로 GPS 다시 측정
-/// - 앱이 백그라운드로 가면 기압 센서를 멈추고, 돌아오면 다시 측정
+/// 홈 화면의 '현재 위치' 카드: GPS 좌표 · 고도 · 기압을 실시간으로 표시
+/// - GPS: 위치 스트림으로 약 1초마다 갱신
+/// - 기압: 센서 값을 계속 받아 최근 20개 평균 표시
+/// - 앱이 백그라운드로 가면 둘 다 멈추고, 돌아오면 다시 시작 (배터리 절약)
 class CurrentLocationCard extends StatefulWidget {
   const CurrentLocationCard({super.key});
 
@@ -21,14 +21,23 @@ class CurrentLocationCard extends StatefulWidget {
 
 class _CurrentLocationCardState extends State<CurrentLocationCard>
     with WidgetsBindingObserver {
-  Position? _position;
-  String? _gpsMessage;
-  bool _gpsLoading = false;
+  static const _staleAfter = Duration(seconds: 10);
 
-  final List<double> _pressureBuf = []; // 최근 20개 평균
+  // GPS
+  Position? _position;
+  DateTime? _lastUpdate;
+  String? _gpsMessage;
+  bool _gpsStarting = false;
+  StreamSubscription<Position>? _posSub;
+
+  // 기압
+  final List<double> _pressureBuf = [];
   bool _baroUnavailable = false;
   StreamSubscription<BarometerEvent>? _baroSub;
   Timer? _baroTimer;
+
+  // '마지막 갱신' 표시를 주기적으로 다시 그리기 위한 타이머
+  Timer? _ticker;
 
   double? get _pressure => _pressureBuf.isEmpty
       ? null
@@ -39,30 +48,114 @@ class _CurrentLocationCardState extends State<CurrentLocationCard>
     return (a == null || a == 0) ? null : a; // 0 = 고도 정보 없음
   }
 
+  bool get _isLive =>
+      _posSub != null &&
+      _lastUpdate != null &&
+      DateTime.now().difference(_lastUpdate!) < _staleAfter;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _startBarometer();
-    _loadGps();
+    _startAll();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _stopBarometer();
+    _stopAll();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _startBarometer();
-      _loadGps();
+      _startAll();
     } else if (state == AppLifecycleState.paused) {
-      _stopBarometer();
+      _stopAll();
     }
   }
+
+  void _startAll() {
+    _startBarometer();
+    _startGps();
+    _ticker ??= Timer.periodic(const Duration(seconds: 2), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _stopAll() {
+    _stopBarometer();
+    _stopGps();
+    _ticker?.cancel();
+    _ticker = null;
+  }
+
+  // ───────── GPS (실시간) ─────────
+
+  Future<void> _startGps() async {
+    if (_posSub != null || _gpsStarting) return;
+    _gpsStarting = true;
+    if (mounted) setState(() => _gpsMessage = null);
+
+    final err = await LocationService.ensurePermission();
+    if (!mounted) {
+      _gpsStarting = false;
+      return;
+    }
+    if (err != null) {
+      setState(() {
+        _gpsMessage = err;
+        _gpsStarting = false;
+      });
+      return;
+    }
+
+    // 첫 신호를 기다리는 동안 마지막 위치를 먼저 보여 줌
+    if (_position == null) {
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        if (mounted && last != null && _position == null) {
+          setState(() => _position = last);
+        }
+      } catch (_) {}
+    }
+    if (!mounted) {
+      _gpsStarting = false;
+      return;
+    }
+
+    _posSub = LocationService.positionStream().listen(
+      (p) {
+        if (!mounted) return;
+        setState(() {
+          _position = p;
+          _lastUpdate = DateTime.now();
+          _gpsMessage = null;
+        });
+      },
+      onError: (Object _) {
+        if (!mounted) return;
+        setState(() => _gpsMessage = '위치를 받을 수 없어요 (GPS를 확인하세요)');
+        _posSub?.cancel();
+        _posSub = null;
+      },
+    );
+    _gpsStarting = false;
+    if (mounted) setState(() {});
+  }
+
+  void _stopGps() {
+    _posSub?.cancel();
+    _posSub = null;
+  }
+
+  void _restartGps() {
+    _stopGps();
+    _startGps();
+  }
+
+  // ───────── 기압 (실시간) ─────────
 
   void _startBarometer() {
     if (_baroSub != null || _baroUnavailable) return;
@@ -100,25 +193,31 @@ class _CurrentLocationCardState extends State<CurrentLocationCard>
     _baroTimer?.cancel();
   }
 
-  Future<void> _loadGps() async {
-    if (_gpsLoading) return;
-    setState(() {
-      _gpsLoading = true;
-      _gpsMessage = null;
-    });
-    final r = await LocationService.getCurrent();
-    if (!mounted) return;
-    setState(() {
-      _position = r.position ?? _position;
-      _gpsMessage = r.message;
-      _gpsLoading = false;
-    });
-  }
+  // ───────── UI ─────────
+
+  String _two(int n) => n.toString().padLeft(2, '0');
 
   @override
   Widget build(BuildContext context) {
     final muted = AppColors.textMuted(context);
     final pos = _position;
+
+    // 상태 표시: 실시간(초록) / 신호 약함(주황) / 연결 중(회색)
+    final Color statusColor;
+    final String statusText;
+    if (_isLive) {
+      statusColor = const Color(0xFF22C55E);
+      statusText = '실시간';
+    } else if (_lastUpdate != null || pos != null) {
+      statusColor = const Color(0xFFF59E0B);
+      final t = _lastUpdate;
+      statusText = t == null
+          ? '신호 기다리는 중'
+          : '신호 약함 · ${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';
+    } else {
+      statusColor = AppColors.border(context);
+      statusText = _gpsMessage == null ? '연결 중' : '위치 없음';
+    }
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
@@ -133,12 +232,25 @@ class _CurrentLocationCardState extends State<CurrentLocationCard>
             children: [
               const Text('현재 위치',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 10),
+              Container(
+                width: 8,
+                height: 8,
+                decoration:
+                    BoxDecoration(color: statusColor, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(statusText,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: muted)),
+              ),
               const Spacer(),
               IconButton(
-                tooltip: '다시 측정',
+                tooltip: 'GPS 다시 연결',
                 visualDensity: VisualDensity.compact,
-                onPressed: _gpsLoading ? null : _loadGps,
-                icon: _gpsLoading
+                onPressed: _gpsStarting ? null : _restartGps,
+                icon: _gpsStarting
                     ? const SizedBox(
                         width: 16,
                         height: 16,
@@ -153,7 +265,7 @@ class _CurrentLocationCardState extends State<CurrentLocationCard>
             '좌표',
             pos != null
                 ? formatCoord(pos.latitude, pos.longitude)
-                : (_gpsLoading ? '측정 중…' : (_gpsMessage ?? '-')),
+                : (_gpsMessage ?? '측정 중…'),
             sub: pos != null
                 ? '정확도 ±${pos.accuracy.toStringAsFixed(0)}m'
                     '${_gpsMessage != null ? ' · $_gpsMessage' : ''}'
@@ -168,7 +280,7 @@ class _CurrentLocationCardState extends State<CurrentLocationCard>
                   '고도',
                   _altitude != null
                       ? '${_altitude!.toStringAsFixed(1)} m'
-                      : (_gpsLoading ? '측정 중…' : '정보 없음'),
+                      : (pos == null ? '측정 중…' : '정보 없음'),
                 ),
               ),
               Expanded(
@@ -183,12 +295,6 @@ class _CurrentLocationCardState extends State<CurrentLocationCard>
               ),
             ],
           ),
-          if (pos == null && !_gpsLoading && _gpsMessage != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2, right: 8),
-              child: Text('GPS 신호가 약하면 새로고침을 눌러 다시 측정하세요',
-                  style: TextStyle(fontSize: 11.5, color: muted)),
-            ),
         ],
       ),
     );
@@ -206,7 +312,8 @@ class _CurrentLocationCardState extends State<CurrentLocationCard>
           const SizedBox(width: 8),
           SizedBox(
               width: 30,
-              child: Text(label, style: TextStyle(fontSize: 12.5, color: muted))),
+              child:
+                  Text(label, style: TextStyle(fontSize: 12.5, color: muted))),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
