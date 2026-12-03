@@ -31,6 +31,40 @@ jobs:
           flutter create --org com.hagio --project-name parking_saver --platforms android,ios .
           rm -rf test
 
+      # ── Android 서명 준비 ──
+      # Secrets의 키스토어를 파일로 복원
+      - name: Restore keystore
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/upload-keystore.jks
+
+      # 생성된 build.gradle.kts에 release 서명 설정을 자동으로 넣음
+      # (debug 키 서명 → release 키 서명으로 교체)
+      - name: Add release signing config
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          p = pathlib.Path("android/app/build.gradle.kts")
+          if not p.exists():
+              sys.exit("android/app/build.gradle.kts 파일이 없습니다")
+          s = p.read_text()
+          if 'create("release")' not in s:
+              signing = '''
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("upload-keystore.jks")
+                      storePassword = System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias = System.getenv("KEY_ALIAS")
+                      keyPassword = System.getenv("KEY_PASSWORD")
+                  }
+              }
+          '''
+              s = s.replace("android {", "android {" + signing, 1)
+          s = s.replace('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")')
+          if 'signingConfigs.getByName("release")' not in s:
+              sys.exit("release 서명 설정을 넣지 못했습니다. build.gradle.kts를 확인하세요")
+          p.write_text(s)
+          print("release 서명 설정 완료")
+          PY
+
       - run: flutter pub get
 
       # assets/icon 의 이미지로 Android/iOS 앱 아이콘 생성
@@ -41,8 +75,16 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       # ── Android ──
-      - name: Build APK
+      - name: Build APK (signed)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: flutter build apk --release
+
+      # 서명 확인 (로그에 인증서 정보 출력)
+      - name: Verify APK signature
+        run: keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk
 
       # ── iOS (서명 없이) ──
       - name: Build iOS (no codesign)
@@ -59,4 +101,3 @@ jobs:
         with:
           name: parkingSaver-builds
           path: dist/
-
