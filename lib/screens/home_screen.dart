@@ -5,6 +5,7 @@ import '../services/car_store.dart';
 import '../theme.dart';
 import '../widgets/car_card.dart';
 import '../widgets/car_dialog.dart';
+import '../widgets/current_location_card.dart';
 import 'parking_input_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -103,6 +104,14 @@ class HomeScreen extends StatelessWidget {
                             style: TextStyle(fontSize: 14, color: muted)),
                       ],
                     ),
+                  ),
+                ),
+
+                // 현재 위치 (좌표 · 고도 · 기압)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(20, 16, 20, 0),
+                    child: CurrentLocationCard(),
                   ),
                 ),
 
