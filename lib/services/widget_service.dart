@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 
@@ -5,16 +7,19 @@ import '../models/car.dart';
 import '../utils/format.dart';
 
 /// 홈 화면 위젯(Android 2x1 / iOS)에 표시할 데이터를 전달한다.
-/// 위젯에는 "가장 최근에 주차 정보를 저장한 차량"이 표시된다.
+///
+/// 위젯은 "차량별"로 동작한다.
+/// - 모든 차량 정보를 JSON 목록(widget_cars)으로 넘기고,
+/// - 각 위젯은 추가할 때 고른 차량을 목록에서 찾아 표시한다.
+/// - 차량을 고르지 않았거나 그 차량이 삭제된 위젯은
+///   가장 최근에 주차를 저장한 차량(widget_default_car)을 표시한다.
 class WidgetService {
   static const appGroupId = 'group.com.hagio.parkingSaver'; // iOS App Group
   static const androidName = 'ParkingWidgetProvider';
   static const iOSName = 'ParkingWidget';
 
-  static const keyNumber = 'widget_number'; // 1줄 왼쪽: 차량 번호 (길면 잘림)
-  static const keyTime = 'widget_time'; // 1줄 오른쪽: 저장 일시 (항상 전부 표시)
-  static const keyLocation = 'widget_location'; // 2줄: 층 · 구역
-  static const keyCarId = 'car_id';
+  static const keyCars = 'widget_cars';
+  static const keyDefaultCar = 'widget_default_car';
 
   static Future<void> init() async {
     try {
@@ -26,41 +31,31 @@ class WidgetService {
 
   static Future<void> update(List<Car> cars) async {
     try {
-      Car? target;
+      // 가장 최근에 주차를 저장한 차량 (없으면 첫 번째 차량)
+      Car? latest;
       for (final c in cars) {
         if (c.parking == null) continue;
-        if (target == null || c.parking!.savedAt.isAfter(target.parking!.savedAt)) {
-          target = c;
+        if (latest == null ||
+            c.parking!.savedAt.isAfter(latest.parking!.savedAt)) {
+          latest = c;
         }
       }
-      target ??= cars.isNotEmpty ? cars.first : null;
+      latest ??= cars.isNotEmpty ? cars.first : null;
 
-      String number;
-      String time;
-      String location;
-      String carId;
-      if (target == null) {
-        number = 'parkingSaver';
-        time = '';
-        location = '차량을 추가하세요';
-        carId = '';
-      } else if (target.parking == null) {
-        number = target.number;
-        time = '';
-        location = '탭하여 주차 저장';
-        carId = target.id;
-      } else {
-        final p = target.parking!;
-        number = target.number;
-        time = formatShort(p.savedAt);
-        location = p.floorAndZone;
-        carId = target.id;
-      }
+      final list = [
+        for (final c in cars)
+          {
+            'id': c.id,
+            'number': c.number,
+            // 1줄 오른쪽: 저장 일시 (항상 전부 표시)
+            'time': c.parking == null ? '' : formatShort(c.parking!.savedAt),
+            // 2줄: 층 · 구역
+            'location': c.parking?.floorAndZone ?? '탭하여 주차 저장',
+          }
+      ];
 
-      await HomeWidget.saveWidgetData<String>(keyNumber, number);
-      await HomeWidget.saveWidgetData<String>(keyTime, time);
-      await HomeWidget.saveWidgetData<String>(keyLocation, location);
-      await HomeWidget.saveWidgetData<String>(keyCarId, carId);
+      await HomeWidget.saveWidgetData<String>(keyCars, jsonEncode(list));
+      await HomeWidget.saveWidgetData<String>(keyDefaultCar, latest?.id ?? '');
       await HomeWidget.updateWidget(androidName: androidName, iOSName: iOSName);
     } catch (e) {
       debugPrint('위젯 업데이트 실패: $e');

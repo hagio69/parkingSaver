@@ -30,7 +30,19 @@
             </intent-filter>
         </activity>
 
-        <!-- 2x1 홈 화면 위젯 -->
+        <!-- 위젯 추가 시 차량 선택 창 -->
+        <activity
+            android:name=".ParkingWidgetConfigActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- 2x1 홈 화면 위젯 (차량별) -->
         <receiver
             android:name=".ParkingWidgetProvider"
             android:exported="true"

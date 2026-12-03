@@ -59,7 +59,10 @@ flutter run
 - 위젯 1줄: 차량 번호 · 저장 날짜/시간 (작게)
 - 위젯 2줄: 층 · 구역 (크게)
 - 터치: 그 차량의 주차 위치 저장 화면이 열림
-- 여러 대가 있으면 **가장 최근에 주차를 저장한 차량**이 표시됩니다.
+- **차량별 위젯:** 위젯을 추가하면 표시할 차량을 고르는 창이 뜹니다. 차가 2대면 위젯을 2개 놓고 각각 다른 차량을 고르세요.
+  - 차량이 1대뿐이면 고르는 창 없이 그 차량으로 정해집니다.
+  - Android 12 이상: 위젯을 길게 눌러 **위젯 설정(연필)** 에서 차량을 바꿀 수 있습니다.
+  - 고른 차량을 앱에서 삭제하면, 그 위젯은 가장 최근에 주차를 저장한 차량을 보여 줍니다.
 
 ### Android release 빌드 규칙 (`android/app/proguard-rules.pro`)
 release 빌드에서 코드 축소(R8)가 WorkManager(home_widget이 사용)를 지워서 앱이 시작하자마자 중단되는 문제를 막는 규칙입니다.
@@ -74,11 +77,13 @@ Flutter가 이 파일을 자동으로 읽으므로 지우지 마세요.
 4. 생성된 `ParkingWidget` 폴더의 Swift 파일들을 지우고, 이 압축의 `ios/ParkingWidget/ParkingWidget.swift`로 교체
    (`@main`이 두 개면 빌드 오류가 나니 `ParkingWidgetBundle.swift`도 삭제)
 5. **ParkingWidget** 타깃에도 같은 App Group `group.com.hagio.parkingSaver` 추가
-6. ParkingWidget 타깃 → General → Minimum Deployments를 **iOS 16.0** 이상으로
+6. ParkingWidget 타깃 → General → Minimum Deployments를 **iOS 17.0** 이상으로 (차량 선택 기능에 필요)
 7. `ios/Runner/Info.plist`에 `ios/Runner_Info_plist_추가항목.xml`의 항목을 붙여넣기
 8. Runner 타깃 → Build Phases에서 **Embed Foundation Extensions**가 **Run Script(Thin Binary)** 보다 위에 있도록 드래그
    (순서가 반대면 "Cycle inside Runner" 빌드 오류가 납니다)
 
+> 위젯을 길게 눌러 **위젯 편집 → 차량**에서 표시할 차량을 고릅니다.
+>
 > iOS 홈 화면에는 2×1 크기의 위젯이 없어서 **small(2×2)** 으로 같은 내용을 보여 주고,
 > 잠금 화면용 가로형(**accessoryRectangular**)도 지원합니다.
 
